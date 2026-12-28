@@ -1,0 +1,6 @@
+{
+  "name": "Quick Lens Dot",
+  "description": "Tiny floating edge dot for iQOO OriginOS offering lossless Google Lens launching and blurry-text in-place translation with partial copy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

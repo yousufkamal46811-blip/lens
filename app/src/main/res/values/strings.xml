@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Quick Lens Dot</string>
+    <string name="tile_label">কুইক লেন্স</string>
+    <string name="accessibility_service_desc">Quick Lens Dot স্ক্রিনের লেখা অনুবাদ ও Google Lens-এ লসলেস স্ক্রিনশট পাঠানোর জন্য স্ক্রিনশট নেওয়া ও অ-ল্যাটিন লেখা পড়ার সুবিধা ব্যবহার করে। আপনার ব্যক্তিগত তথ্য সংরক্ষণ করা হয় না।</string>
+</resources>
