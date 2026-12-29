@@ -21,25 +21,18 @@ class QuickAccessibilityService : AccessibilityService() {
     companion object {
         private var instanceRef: WeakReference<QuickAccessibilityService>? = null
 
-        fun isRunning(): Boolean = instanceRef?.get() != null
+        val instance: QuickAccessibilityService?
+            get() = instanceRef?.get()
 
-        fun getInstance(): QuickAccessibilityService? = instanceRef?.get()
+        fun isRunning(): Boolean = instance != null
 
         fun refreshDotFromPrefs() {
-            val svc = instanceRef?.get() ?: return
-            if (Prefs.isDotEnabled(svc)) {
-                FloatingDotManager.showOrUpdate(
-                    context = svc,
-                    useAccessibilityOverlay = true,
-                    onAction = { mode -> svc.executeAction(mode) }
-                )
-            } else {
-                FloatingDotManager.remove()
-            }
+            val svc = instance ?: return
+            FloatingDotManager.showOrUpdate(svc)
         }
 
         fun triggerPrimaryActionNow(): Boolean {
-            val svc = instanceRef?.get() ?: return false
+            val svc = instance ?: return false
             val mode = Prefs.getPrimaryAction(svc)
             FloatingDotManager.setTemporarilyHidden(true)
             svc.mainHandler.postDelayed({ svc.executeAction(mode) }, 90L)
@@ -50,13 +43,7 @@ class QuickAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instanceRef = WeakReference(this)
-        if (Prefs.isDotEnabled(this)) {
-            FloatingDotManager.showOrUpdate(
-                context = this,
-                useAccessibilityOverlay = true,
-                onAction = { mode -> executeAction(mode) }
-            )
-        }
+        FloatingDotManager.showOrUpdate(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -72,17 +59,21 @@ class QuickAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         activeOverlay?.dismiss()
         activeOverlay = null
-        FloatingDotManager.remove()
         instanceRef = null
+        if (!Prefs.canDrawOverlays(this) || !Prefs.isDotEnabled(this)) {
+            FloatingDotManager.remove()
+        }
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         activeOverlay?.dismiss()
         activeOverlay = null
-        FloatingDotManager.remove()
-        screenshotExecutor.shutdownNow()
         instanceRef = null
+        if (!Prefs.canDrawOverlays(this) || !Prefs.isDotEnabled(this)) {
+            FloatingDotManager.remove()
+        }
+        screenshotExecutor.shutdownNow()
         super.onDestroy()
     }
 

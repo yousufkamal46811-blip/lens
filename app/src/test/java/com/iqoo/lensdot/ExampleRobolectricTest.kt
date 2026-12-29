@@ -20,6 +20,7 @@ class ExampleRobolectricTest {
         assertEquals("Quick Lens Dot", appName)
         assertEquals(ActionMode.GOOGLE_LENS, Prefs.getPrimaryAction(context))
         assertTrue(Prefs.isLongPressAltModeEnabled(context))
-        assertEquals(12, Prefs.getDotSizeDp(context))
+        assertEquals(16, Prefs.getDotSizeDp(context))
+        assertEquals(0.80f, Prefs.getDotOpacity(context), 0.001f)
     }
 }

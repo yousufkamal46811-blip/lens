@@ -123,6 +123,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        FloatingDotManager.showOrUpdate(this)
+    }
 }
 
 private data class SetupStatus(
@@ -150,9 +155,7 @@ private fun DashboardScreen(modifier: Modifier = Modifier) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 status = readSetupStatus(context)
                 dotEnabled = Prefs.isDotEnabled(context)
-                if (status.accessibilityReady) {
-                    QuickAccessibilityService.refreshDotFromPrefs()
-                }
+                FloatingDotManager.showOrUpdate(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -351,7 +354,7 @@ private fun DashboardScreen(modifier: Modifier = Modifier) {
                             val next = !dotEnabled
                             dotEnabled = next
                             Prefs.setDotEnabled(context, next)
-                            QuickAccessibilityService.refreshDotFromPrefs()
+                            FloatingDotManager.showOrUpdate(context)
                         },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -370,7 +373,7 @@ private fun DashboardScreen(modifier: Modifier = Modifier) {
                         onCheckedChange = {
                             dotEnabled = it
                             Prefs.setDotEnabled(context, it)
-                            QuickAccessibilityService.refreshDotFromPrefs()
+                            FloatingDotManager.showOrUpdate(context)
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = OnCyan,
@@ -401,27 +404,27 @@ private fun DashboardScreen(modifier: Modifier = Modifier) {
                     )
                     Canvas(
                         modifier = Modifier
-                            .size(44.dp)
-                            .padding(end = 2.dp)
+                            .size(48.dp)
+                            .padding(end = 6.dp)
                     ) {
-                        val radiusPx = (dotSizeDp.dp.toPx() / 2f)
-                        val cx = size.width - radiusPx + 1.dp.toPx()
+                        val coreRadius = (dotSizeDp.dp.toPx() / 2f)
+                        val cx = size.width - coreRadius - 3.dp.toPx()
                         val cy = size.height / 2f
                         drawCircle(
-                            color = Color(0xFF090D12).copy(alpha = dotOpacity * 0.45f),
-                            radius = radiusPx + 2.5.dp.toPx(),
+                            color = Color(0x99000000).copy(alpha = 0.60f * dotOpacity),
+                            radius = coreRadius + 2.8.dp.toPx(),
                             center = Offset(cx, cy)
                         )
                         drawCircle(
-                            color = CyanPrimary.copy(alpha = dotOpacity),
-                            radius = radiusPx,
+                            color = Color(0xFF00E5FF).copy(alpha = dotOpacity),
+                            radius = coreRadius,
                             center = Offset(cx, cy)
                         )
                         drawCircle(
-                            color = Color.White.copy(alpha = (dotOpacity * 0.85f).coerceAtMost(1f)),
-                            radius = (radiusPx - 0.8.dp.toPx()).coerceAtLeast(1f),
+                            color = Color.White.copy(alpha = dotOpacity),
+                            radius = coreRadius + 0.75.dp.toPx(),
                             center = Offset(cx, cy),
-                            style = Stroke(width = 1.2.dp.toPx())
+                            style = Stroke(width = 1.5.dp.toPx())
                         )
                     }
                 }
@@ -437,7 +440,7 @@ private fun DashboardScreen(modifier: Modifier = Modifier) {
                         val v = raw.roundToInt().coerceIn(8, 24)
                         dotSizeDp = v
                         Prefs.setDotSizeDp(context, v)
-                        FloatingDotManager.refreshLiveSettings(context)
+                        FloatingDotManager.showOrUpdate(context)
                     },
                     valueRange = 8f..24f,
                     steps = 15,
@@ -459,7 +462,7 @@ private fun DashboardScreen(modifier: Modifier = Modifier) {
                         val v = raw.coerceIn(0.18f, 0.90f)
                         dotOpacity = v
                         Prefs.setDotOpacity(context, v)
-                        FloatingDotManager.refreshLiveSettings(context)
+                        FloatingDotManager.showOrUpdate(context)
                     },
                     valueRange = 0.20f..0.90f,
                     colors = SliderDefaults.colors(

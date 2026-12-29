@@ -3,12 +3,14 @@ package com.iqoo.lensdot
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -16,79 +18,75 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.Toast
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * Strict process-wide singleton managing ONE EdgeDotView on the main thread.
- * Never instantiates a second floating button anywhere.
+ * Requires ONLY Settings.canDrawOverlays(context) and dot_enabled == true to display.
  */
 object FloatingDotManager {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var dotView: EdgeDotView? = null
     private var windowManager: WindowManager? = null
     private var layoutParams: WindowManager.LayoutParams? = null
-    private var currentOnAction: ((ActionMode) -> Unit)? = null
     private var isTemporarilyHidden = false
     private var idleFadeRunnable: Runnable? = null
 
-    fun showOrUpdate(
-        context: Context,
-        useAccessibilityOverlay: Boolean,
-        onAction: (ActionMode) -> Unit
-    ) {
+    fun showOrUpdate(context: Context) {
         val run = Runnable {
             val appCtx = context.applicationContext
-            currentOnAction = onAction
 
-            if (!Prefs.isDotEnabled(appCtx)) {
+            if (!Prefs.isDotEnabled(appCtx) || !Settings.canDrawOverlays(appCtx)) {
                 removeInternal()
                 return@Runnable
             }
 
-            val wm = windowManager ?: (appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
-                .also { windowManager = it }
+            val wm = windowManager ?: appCtx.getSystemService(WindowManager::class.java)
+                ?.also { windowManager = it }
+                ?: return@Runnable
 
-            val density = appCtx.resources.displayMetrics.density
-            val screenW = appCtx.resources.displayMetrics.widthPixels
-            val screenH = appCtx.resources.displayMetrics.heightPixels
+            val dm = appCtx.resources.displayMetrics
+            val density = dm.density
+            val screenW = dm.widthPixels
+            val screenH = dm.heightPixels
 
             val dotSizeDp = Prefs.getDotSizeDp(appCtx)
-            val touchSizeDp = max(dotSizeDp + 12, 26)
-            val touchSizePx = (touchSizeDp * density).roundToInt()
+            val boxPx = dpToPx(density, max(dotSizeDp + 14, 32))
             val dotOpacity = Prefs.getDotOpacity(appCtx)
             val sideRight = Prefs.isDotSideRight(appCtx)
-            val yFraction = Prefs.getDotYFraction(appCtx)
-            val tuckedOffsetPx = (3f * density).roundToInt()
 
-            val targetX = if (sideRight) {
-                screenW - touchSizePx + tuckedOffsetPx
+            val minX = 0
+            val maxX = max(0, screenW - boxPx)
+            val minY = dpToPx(density, 60)
+            val maxY = max(minY, screenH - dpToPx(density, 120))
+            val defaultY = (screenH / 3).coerceIn(minY, maxY)
+            val yFraction = Prefs.getDotYFraction(appCtx)
+            val targetX = if (sideRight) maxX else minX
+            val targetY = if (yFraction <= 0f) {
+                defaultY
             } else {
-                -tuckedOffsetPx
+                (screenH * yFraction).roundToInt().coerceIn(minY, maxY)
             }
-            val targetY = (screenH * yFraction).roundToInt().coerceIn(
-                (48f * density).roundToInt(),
-                screenH - touchSizePx - (48f * density).roundToInt()
-            )
 
             val existing = dotView
             val existingLp = layoutParams
             if (existing != null && existing.isAttachedToWindow && existingLp != null) {
-                existing.updateVisualConfig(dotSizeDp, dotOpacity, sideRight)
-                existingLp.width = touchSizePx
-                existingLp.height = touchSizePx
+                existing.updateVisualConfig(dotSizeDp, boxPx, dotOpacity, sideRight)
+                existingLp.width = boxPx
+                existingLp.height = boxPx
                 if (!existing.isDragging) {
-                    existingLp.x = if (existing.isTucked) targetX else {
-                        if (sideRight) screenW - touchSizePx else 0
-                    }
-                    existingLp.y = targetY
+                    existingLp.x = targetX.coerceIn(minX, maxX)
+                    existingLp.y = targetY.coerceIn(minY, maxY)
                 }
                 try {
                     wm.updateViewLayout(existing, existingLp)
                 } catch (_: Throwable) {
                     // Window may be transitioning
                 }
+                existing.requestLayout()
                 existing.invalidate()
                 return@Runnable
             }
@@ -96,30 +94,23 @@ object FloatingDotManager {
             // First-time attach (never add a second view)
             removeInternal()
 
-            val windowType = if (useAccessibilityOverlay) {
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-            } else {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            }
-
             val lp = WindowManager.LayoutParams(
-                touchSizePx,
-                touchSizePx,
-                windowType,
+                boxPx,
+                boxPx,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = targetX
-                y = targetY
+                x = targetX.coerceIn(minX, maxX)
+                y = targetY.coerceIn(minY, maxY)
             }
 
             val view = EdgeDotView(
                 context = appCtx,
                 initialDotSizeDp = dotSizeDp,
+                initialBoxPx = boxPx,
                 initialOpacity = dotOpacity,
                 initialSideRight = sideRight,
                 wm = wm,
@@ -148,35 +139,7 @@ object FloatingDotManager {
     }
 
     fun refreshLiveSettings(context: Context) {
-        val run = Runnable {
-            val view = dotView ?: return@Runnable
-            val lp = layoutParams ?: return@Runnable
-            val wm = windowManager ?: return@Runnable
-            val appCtx = context.applicationContext
-            if (!Prefs.isDotEnabled(appCtx)) {
-                removeInternal()
-                return@Runnable
-            }
-            val density = appCtx.resources.displayMetrics.density
-            val screenW = appCtx.resources.displayMetrics.widthPixels
-            val dotSizeDp = Prefs.getDotSizeDp(appCtx)
-            val touchSizeDp = max(dotSizeDp + 12, 26)
-            val touchSizePx = (touchSizeDp * density).roundToInt()
-            val dotOpacity = Prefs.getDotOpacity(appCtx)
-            val sideRight = Prefs.isDotSideRight(appCtx)
-            val tuckedOffsetPx = if (view.isTucked) (3f * density).roundToInt() else 0
-
-            view.updateVisualConfig(dotSizeDp, dotOpacity, sideRight)
-            lp.width = touchSizePx
-            lp.height = touchSizePx
-            lp.x = if (sideRight) screenW - touchSizePx + tuckedOffsetPx else -tuckedOffsetPx
-            try {
-                wm.updateViewLayout(view, lp)
-            } catch (_: Throwable) {
-            }
-            view.invalidate()
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) run.run() else mainHandler.post(run)
+        showOrUpdate(context)
     }
 
     fun setTemporarilyHidden(hidden: Boolean) {
@@ -219,6 +182,25 @@ object FloatingDotManager {
     }
 
     private fun triggerWithHide(context: Context, isLongPress: Boolean) {
+        val svc = QuickAccessibilityService.instance
+        if (svc == null) {
+            setTemporarilyHidden(false)
+            Toast.makeText(
+                context,
+                "স্ক্রিন ক্যাপচারের জন্য Accessibility সার্ভিসটি চালু করুন",
+                Toast.LENGTH_SHORT
+            ).show()
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            } catch (_: Throwable) {
+            }
+            return
+        }
+
         val primary = Prefs.getPrimaryAction(context)
         val actionToRun = if (isLongPress && Prefs.isLongPressAltModeEnabled(context)) {
             primary.opposite()
@@ -229,7 +211,12 @@ object FloatingDotManager {
         // Hide dot for 90ms so screenshot never captures the floating dot itself
         setTemporarilyHidden(true)
         mainHandler.postDelayed({
-            currentOnAction?.invoke(actionToRun)
+            val activeSvc = QuickAccessibilityService.instance
+            if (activeSvc != null) {
+                activeSvc.executeAction(actionToRun)
+            } else {
+                setTemporarilyHidden(false)
+            }
         }, 90L)
     }
 
@@ -237,20 +224,21 @@ object FloatingDotManager {
         idleFadeRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             val view = dotView ?: return@Runnable
-            val lp = layoutParams ?: return@Runnable
-            val wm = windowManager ?: return@Runnable
             if (!view.isDragging && !isTemporarilyHidden) {
-                view.tuckAndFadeToIdle(wm, lp)
+                view.fadeToIdle()
             }
         }
         idleFadeRunnable = r
         mainHandler.postDelayed(r, 2000L)
     }
 
+    private fun dpToPx(density: Float, dp: Int): Int = (dp * density).roundToInt()
+
     @SuppressLint("ViewConstructor")
     private class EdgeDotView(
         context: Context,
         initialDotSizeDp: Int,
+        initialBoxPx: Int,
         initialOpacity: Float,
         initialSideRight: Boolean,
         private val wm: WindowManager,
@@ -265,13 +253,12 @@ object FloatingDotManager {
         private val handler = Handler(Looper.getMainLooper())
 
         private var dotSizeDp: Int = initialDotSizeDp
+        private var boxPx: Int = initialBoxPx
         private var targetIdleOpacity: Float = initialOpacity
         private var currentOpacity: Float = initialOpacity
         private var sideRight: Boolean = initialSideRight
 
         var isDragging: Boolean = false
-            private set
-        var isTucked: Boolean = true
             private set
 
         private var downRawX = 0f
@@ -281,17 +268,17 @@ object FloatingDotManager {
         private var movedBeyondSlop = false
         private var longPressTriggered = false
 
-        private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val outerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.parseColor("#22D3EE")
+            color = Color.parseColor("#99000000")
         }
         private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.parseColor("#38BDF8")
+            color = Color.parseColor("#00E5FF")
         }
-        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val whiteBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.25f * density
+            strokeWidth = 1.5f * density
             color = Color.WHITE
         }
 
@@ -306,11 +293,22 @@ object FloatingDotManager {
         private var edgeAnimator: ValueAnimator? = null
         private var fadeAnimator: ValueAnimator? = null
 
-        fun updateVisualConfig(newDotSizeDp: Int, newOpacity: Float, newSideRight: Boolean) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(boxPx, boxPx)
+        }
+
+        fun updateVisualConfig(
+            newDotSizeDp: Int,
+            newBoxPx: Int,
+            newOpacity: Float,
+            newSideRight: Boolean
+        ) {
             dotSizeDp = newDotSizeDp
+            boxPx = newBoxPx
             targetIdleOpacity = newOpacity
             currentOpacity = newOpacity
             sideRight = newSideRight
+            requestLayout()
             invalidate()
         }
 
@@ -320,21 +318,12 @@ object FloatingDotManager {
             fadeAnimator?.cancel()
         }
 
-        fun tuckAndFadeToIdle(wmRef: WindowManager, lpRef: WindowManager.LayoutParams) {
-            isTucked = true
-            val screenW = resources.displayMetrics.widthPixels
-            val tuckPx = (3f * density).roundToInt()
-            val endX = if (sideRight) screenW - lpRef.width + tuckPx else -tuckPx
-            animateX(wmRef, lpRef, lpRef.x, endX)
+        fun fadeToIdle() {
             animateAlphaTo(targetIdleOpacity)
         }
 
         private fun wakeFromIdle() {
-            isTucked = false
-            val screenW = resources.displayMetrics.widthPixels
-            val endX = if (sideRight) screenW - lp.width else 0
-            animateX(wm, lp, lp.x, endX)
-            animateAlphaTo(0.95f)
+            animateAlphaTo(max(targetIdleOpacity, 0.95f))
         }
 
         private fun animateAlphaTo(target: Float) {
@@ -349,15 +338,15 @@ object FloatingDotManager {
             }
         }
 
-        private fun animateX(wmRef: WindowManager, lpRef: WindowManager.LayoutParams, fromX: Int, toX: Int) {
+        private fun animateX(fromX: Int, toX: Int, minX: Int, maxX: Int) {
             edgeAnimator?.cancel()
-            edgeAnimator = ValueAnimator.ofInt(fromX, toX).apply {
+            edgeAnimator = ValueAnimator.ofInt(fromX, toX.coerceIn(minX, maxX)).apply {
                 duration = 210L
                 interpolator = DecelerateInterpolator()
                 addUpdateListener { anim ->
-                    lpRef.x = anim.animatedValue as Int
+                    lp.x = (anim.animatedValue as Int).coerceIn(minX, maxX)
                     try {
-                        if (isAttachedToWindow) wmRef.updateViewLayout(this@EdgeDotView, lpRef)
+                        if (isAttachedToWindow) wm.updateViewLayout(this@EdgeDotView, lp)
                     } catch (_: Throwable) {
                     }
                 }
@@ -369,24 +358,35 @@ object FloatingDotManager {
             super.onDraw(canvas)
             val cx = width / 2f
             val cy = height / 2f
-            val radius = (dotSizeDp * density) / 2f
+            val coreRadius = (dotSizeDp * density) / 2f
+            val whiteRadius = coreRadius + 0.75f * density
+            val darkRingRadius = coreRadius + 2.8f * density
 
-            // Subtle dark outer halo for contrast on bright/white screens
-            val alphaInt = (currentOpacity.coerceIn(0.18f, 1.0f) * 255).roundToInt()
-            haloPaint.color = Color.argb((alphaInt * 0.42f).roundToInt(), 9, 13, 18)
-            canvas.drawCircle(cx, cy, radius + 2.2f * density, haloPaint)
+            val alphaScale = currentOpacity.coerceIn(0.18f, 1.0f)
 
-            // Main luminous cyan optical dot
-            corePaint.color = Color.argb(alphaInt, 34, 211, 238)
-            canvas.drawCircle(cx, cy, radius, corePaint)
+            // 1. Dark outer contrast ring (#99000000)
+            outerRingPaint.color = Color.argb((0x99 * alphaScale).roundToInt(), 0, 0, 0)
+            canvas.drawCircle(cx, cy, darkRingRadius, outerRingPaint)
 
-            // Crisp micro rim for legibility against cyan/dark backgrounds
-            rimPaint.color = Color.argb((alphaInt * 0.85f).roundToInt(), 224, 247, 255)
-            canvas.drawCircle(cx, cy, (radius - 0.8f * density).coerceAtLeast(1.5f), rimPaint)
+            // 2. Bright cyan/teal core (#00E5FF)
+            corePaint.color = Color.argb((255 * alphaScale).roundToInt(), 0, 229, 255)
+            canvas.drawCircle(cx, cy, coreRadius, corePaint)
+
+            // 3. Crisp white border (1.5dp)
+            whiteBorderPaint.color = Color.argb((255 * alphaScale).roundToInt(), 255, 255, 255)
+            canvas.drawCircle(cx, cy, whiteRadius, whiteBorderPaint)
         }
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
+            val dm = resources.displayMetrics
+            val screenW = dm.widthPixels
+            val screenH = dm.heightPixels
+            val minX = 0
+            val maxX = max(0, screenW - boxPx)
+            val minY = dpToPx(density, 60)
+            val maxY = max(minY, screenH - dpToPx(density, 120))
+
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downRawX = event.rawX
@@ -413,11 +413,7 @@ object FloatingDotManager {
                         handler.removeCallbacks(longPressRunnable)
                     }
                     if (isDragging) {
-                        val screenW = resources.displayMetrics.widthPixels
-                        val screenH = resources.displayMetrics.heightPixels
-                        val minY = (32f * density).roundToInt()
-                        val maxY = screenH - lp.height - (32f * density).roundToInt()
-                        lp.x = (startLpX + dx).roundToInt().coerceIn(-lp.width / 3, screenW - lp.width * 2 / 3)
+                        lp.x = (startLpX + dx).roundToInt().coerceIn(minX, maxX)
                         lp.y = (startLpY + dy).roundToInt().coerceIn(minY, maxY)
                         try {
                             wm.updateViewLayout(this, lp)
@@ -429,13 +425,11 @@ object FloatingDotManager {
 
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(longPressRunnable)
-                    val screenW = resources.displayMetrics.widthPixels
-                    val screenH = resources.displayMetrics.heightPixels
                     if (isDragging) {
-                        val centerX = lp.x + lp.width / 2f
+                        val centerX = lp.x + boxPx / 2f
                         sideRight = centerX >= screenW / 2f
-                        val snapX = if (sideRight) screenW - lp.width else 0
-                        animateX(wm, lp, lp.x, snapX)
+                        val snapX = if (sideRight) maxX else minX
+                        animateX(lp.x, snapX, minX, maxX)
                         Prefs.setDotSideRight(context, sideRight)
                         Prefs.setDotYFraction(context, lp.y.toFloat() / screenH.coerceAtLeast(1))
                         isDragging = false

@@ -19,11 +19,11 @@ object Prefs {
     const val KEY_LONG_PRESS_ALT_MODE = "long_press_alt_mode"
     const val KEY_DEFAULT_TARGET_LANG = "default_target_lang"
 
-    const val DEFAULT_DOT_SIZE_DP = 12
+    const val DEFAULT_DOT_SIZE_DP = 16
     const val MIN_DOT_SIZE_DP = 8
     const val MAX_DOT_SIZE_DP = 24
 
-    const val DEFAULT_DOT_OPACITY = 0.35f
+    const val DEFAULT_DOT_OPACITY = 0.80f
     const val MIN_DOT_OPACITY = 0.18f
     const val MAX_DOT_OPACITY = 0.90f
 
@@ -65,7 +65,7 @@ object Prefs {
     }
 
     fun getDotYFraction(context: Context): Float =
-        prefs(context).getFloat(KEY_DOT_Y_FRACTION, 0.42f).coerceIn(0.10f, 0.88f)
+        prefs(context).getFloat(KEY_DOT_Y_FRACTION, 1f / 3f).coerceIn(0.08f, 0.88f)
 
     fun setDotYFraction(context: Context, fraction: Float) {
         prefs(context).edit().putFloat(KEY_DOT_Y_FRACTION, fraction.coerceIn(0.10f, 0.88f)).apply()
